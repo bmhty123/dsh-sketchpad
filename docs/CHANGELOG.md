@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.2 — the pencil is back beside the composer `+`
+
+- The sketchpad pencil sits in the composer again, right after the `+` button and before the permission/plan selectors (same glyph as the `+` menu row). The `+` menu entry stays.
+- No behaviour changes since 0.1.1.
+
 ## 0.1.1 — touchscreen palm rejection
 
 - Palm rejection on touch screens, without a mode switch: while the pen is down, touch input is ignored (and for 0.3 s after it lifts).

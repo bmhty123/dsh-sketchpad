@@ -8,7 +8,7 @@ A drawing board for [DeepSeek Harness](https://github.com/deepseek-ai/dsh). Hand
 
 ## Features
 
-- **Entry points** — the composer's `+` menu (**Sketchpad**, also `/sketchpad`) and the right-sidebar tab.
+- **Entry points** — the composer's `+` menu (**Sketchpad**, also `/sketchpad`), the pencil button right next to `+`, and the right-sidebar tab.
 - **Floating board** — 1600×1000 landscape. `Esc`, the `×`, a backdrop click or a double-click closes it; closing only closes, the drawing is attached when you press **Done**.
 - **Fullscreen** — the toolbar button (or `F`) expands the floating board to the whole window, and the sidebar board has the same button: it opens the floating board fullscreen, so you get the landscape board from anywhere. The choice is remembered for the next time.
 - **Sidebar board** — a portrait 1000×1333 right-sidebar tab with its own strokes and attachment.
