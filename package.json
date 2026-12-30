@@ -1,7 +1,7 @@
 {
   "name": "dsh-sketchpad",
-  "version": "0.1.2",
-  "description": "A handwriting and diagram whiteboard for DeepSeek Harness: sketch on a floating canvas and attach the drawing to your message.",
+  "version": "0.2.0",
+  "description": "Draw diagrams, handwrite notes and add movable text labels in DeepSeek Harness, then attach the canvas as a PNG.",
   "type": "module",
   "main": "lib/index.js",
   "exports": {

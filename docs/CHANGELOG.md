@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.0 — movable and resizable text labels
+
+- Press `T` or select **Text** on either board, then click to type a single line in black, red or blue. Press Enter or click outside to confirm. Escape cancels the entry. Input method editors can handle character selection before the board handles shortcuts.
+- Click an existing label with the text tool to select it. Drag the label to move it or use the bottom-right handle to resize it proportionally. Click empty space or press Escape to deselect.
+- Each move or resize counts as one undo step. The eraser removes an entire label. Two-finger tap still undoes the last action.
+- **Done** includes pending text in the cropped PNG and leaves out selection handles. Long labels shrink to fit the board.
+
+Thanks to @artwc for requesting text input in [#2](https://github.com/bmhty123/dsh-sketchpad/issues/2).
+
 ## 0.1.2 — the pencil is back beside the composer `+`
 
 - The sketchpad pencil sits in the composer again, right after the `+` button and before the permission/plan selectors (same glyph as the `+` menu row). The `+` menu entry stays.
