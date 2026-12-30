@@ -43,7 +43,7 @@ window.__ModuleLoader__.load({
 模块级 `boards: Map<string, Board>`，key 是 `${sessionId}::${surface}`，`surface` 为 `float` 或 `pane`。每块画板的 state：
 
 ```
-strokes        已提交笔画（自由笔为点数组，直线/箭头为 [起点, 终点]）
+strokes        已提交笔画（自由笔为点数组，直线/箭头为 [起点, 终点]，文字记录内容、坐标、字号、颜色和包围盒）
 undo/redo      撤销/重做栈，每步是 { before, after } 两份笔画数组（只存引用）
 revision       笔画版本号，每次增删 +1
 snapshot       最近一次编码的 PNG dataURL
@@ -73,7 +73,7 @@ status/message 仅用于错误提示
 
 `encodeSnapshot()`：
 
-1. 用 `inkBounds(strokes)` 求笔画包围盒（白色橡皮笔迹和非箭头笔画按笔宽加 slack，箭头按箭头头部尺寸放宽）；
+1. `inkBounds(strokes)` 合并非白色笔画的 `strokeBox`，文字使用 `measureText` 测得的范围，箭头按箭头头部尺寸放宽；
 2. 四周加 `CROP_PADDING = 26`，并夹到画布边界；
 3. `scale = max(1, min(2.5, 900 / max(width, height)))`，小图最多放大 2.5 倍；
 4. 画到临时 canvas（先填白底），`toDataURL("image/png")`。
@@ -82,8 +82,10 @@ status/message 仅用于错误提示
 
 ## 交互细节
 
-- **Esc**：监听挂在 `window` 的捕获阶段（只在浮窗挂载期间存在），因此焦点在铅笔按钮或页面其他位置也能关闭；卸载时移除。
-- **自动聚焦**：浮窗打开后 `canvas.focus()`，`[`/`]`/`B`/`L`/`A`/`E` 和 `Ctrl+Z` 立即可用。
+- **文字（T）**：单击或单指轻点后，在画板上叠加原生单行输入框。组合输入期间由输入法处理按键。Enter 将焦点还给画布，Esc 先清空输入再还焦点。失焦时统一提交非空文字，先用 `paintStroke` 画到主画布，再调用 `commitStroke`。每行文字按一个矩形命中，删除和局部重绘共用该范围。
+- **文字选框**：文字工具优先命中最上层的文字。拖动时从主画布局部移除原件，在覆盖层预览，选框用 DOM 显示。右下角手柄以左上角为锚点等比调整字号。松手后按原层级替换笔画，一次拖动记一步撤销。取消时恢复原件。
+- **Esc**：浮窗在 `window` 捕获阶段监听，画布内优先处理输入法、文字输入框和选框。卸载浮窗时移除监听。
+- **自动聚焦**：浮窗打开后 `canvas.focus()`，`[`/`]`/`B`/`L`/`A`/`T`/`E` 和 `Ctrl+Z` 立即可用。
 - **单一触点**：`activePointerRef` 锁住起笔的 `pointerId`，其他 pointer 的 down/move/up 被忽略；只有在匹配的 pointerup/cancel 才结束当前笔画。
 - **触摸防误触**四道闸，按顺序生效：
   1. 笔优先：`penActiveRef` 在笔按下期间挡住全部触摸，`penSeenAtRef` 再挡抬起后 0.3 s（落笔瞬间的手掌往往还没抬）；
@@ -151,6 +153,8 @@ npm test
 ```
 
 `test/palm-rejection.test.mjs` 把真实 bundle 加载进 jsdom，用带 `pointerType` / `width` / `height` 的合成 PointerEvent 覆盖防误触和删除/撤销：手掌大面积接触、轻点、低于拖动阈值、笔按下时触摸、手指画到一半手掌压上来、手掌先到由手指接手、45 px 的手指能画而 88 px 的手掌被丢弃、鼠标单击仍然落点、点一下删掉整笔、撤销放回、双指轻点撤销删除、拖着一路删多笔后一次撤销全部放回、触摸轻点删除抬起才生效、笔工具下双指轻点撤销上一笔、撤销后重做放回、落新笔后重做作废。jsdom 没有布局和 canvas，测试里给画布固定 1000×1333 的矩形、用 ops 记录器替代 2D 上下文（要支持 `clip`），所以断言看的是画布操作序列而不是像素。
+
+文字测试还覆盖了组合输入、焦点、撤销重做、双指手势、边缘裁切、全屏定位及浮窗与侧栏隔离。实际联调时，在两块画板分别输入中英文，检查选词回车不会插入附件，再直接点「完成」，核对两张 PNG 的文字、颜色和裁切范围。
 
 ## 卸载
 

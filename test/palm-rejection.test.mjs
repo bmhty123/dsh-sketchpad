@@ -1,5 +1,5 @@
 /**
- * Palm-rejection tests for the real client bundle.
+ * Pointer and text input tests for the real client bundle.
  *
  * jsdom has no layout and no 2D canvas, so the test stubs
  * `HTMLCanvasElement.getContext` with an op recorder and gives the canvas a
@@ -11,9 +11,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { JSDOM } from "jsdom";
-import React from "react";
-import ReactDOM from "react-dom";
-import { act } from "react-dom/test-utils";
+import React, { act } from "react";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const BUNDLE = path.resolve(here, "..", "lib", "client.js");
@@ -45,6 +43,9 @@ define("IS_REACT_ACT_ENVIRONMENT", true);
 define("requestAnimationFrame", window.requestAnimationFrame.bind(window));
 define("cancelAnimationFrame", window.cancelAnimationFrame.bind(window));
 window.IS_REACT_ACT_ENVIRONMENT = true;
+/* React DOM 初始化时探测原生输入事件，需要先准备好 document。 */
+const { default: ReactDOM } = await import("react-dom");
+const { createRoot } = await import("react-dom/client");
 
 /* ------------------------------------------------------------------ *
  * 2D 上下文记录器
@@ -67,6 +68,8 @@ function makeRecorder(canvas) {
 		"closePath", "save", "restore", "setTransform", "translate", "scale", "drawImage",
 		"quadraticCurveTo", "bezierCurveTo", "rect", "ellipse", "strokeRect", "setLineDash", "clip",
 	]) recorder[name] = draw(name);
+	recorder.measureText = (text) => ({ width: Array.from(text).length * parseFloat(recorder.font) });
+	recorder.fillText = (text, x, y) => recorder.ops.push(["fillText", text, x, y, recorder.fillStyle, parseFloat(recorder.font)]);
 	recorder.canvas = canvas;
 	recorders.set(canvas, recorder);
 	return recorder;
@@ -79,7 +82,13 @@ window.HTMLCanvasElement.prototype.getContext = function getContext() {
 };
 
 window.HTMLCanvasElement.prototype.getBoundingClientRect = function getBoundingClientRect() {
-	return { left: 0, top: 0, right: 1000, bottom: 1333, width: 1000, height: 1333, x: 0, y: 0 };
+	return { left: 0, top: 0, right: this.width, bottom: this.height, width: this.width, height: this.height, x: 0, y: 0 };
+};
+
+const exports = [];
+window.HTMLCanvasElement.prototype.toDataURL = function toDataURL(type) {
+	exports.push({ type, crop: recorders.get(this).ops.find(([name]) => name === "drawImage") });
+	return "data:image/png;base64,AA==";
 };
 
 /* ------------------------------------------------------------------ *
@@ -140,7 +149,7 @@ plugin.apply({
 const Pane = registered.get("sidebar.right.pane.tab");
 if (typeof Pane !== "function") throw new Error("sidebar pane component was not registered");
 
-const root = ReactDOM.createRoot(document.getElementById("root"));
+const root = createRoot(document.getElementById("root"));
 await act(async () => {
 	root.render(React.createElement(Pane, { sessionId: "test-session" }));
 });
@@ -151,7 +160,7 @@ if (canvas === undefined) throw new Error("canvas was not rendered");
 const overlayRec = canvases[1] === undefined ? null : recorders.get(canvases[1]);
 const rec = recorders.get(canvas);
 
-const dispatch = (type, init) => {
+const dispatch = (type, init, target = canvas) => {
 	const event = new window.MouseEvent(type, {
 		bubbles: true,
 		cancelable: true,
@@ -164,7 +173,7 @@ const dispatch = (type, init) => {
 		Object.defineProperty(event, key, { value });
 	}
 	act(() => {
-		canvas.dispatchEvent(event);
+		target.dispatchEvent(event);
 	});
 };
 
@@ -351,6 +360,193 @@ check("redo puts the stroke back", afterUndo && clearButton()?.disabled === fals
 act(() => undoButton().click());
 drawPenStroke(200, 380, 500, 380);
 check("a new stroke clears redo", redoButton()?.disabled === true);
+
+/* 15. 输入法、画板快捷键与文字提交。 */
+const key = (value, options = {}) => {
+	const event = new window.KeyboardEvent("keydown", { key: value, bubbles: true, cancelable: true, ...options });
+	act(() => { document.activeElement.dispatchEvent(event); });
+	return event.defaultPrevented;
+};
+const tap = (clientX, clientY, pointerType = "mouse", target = canvas) => {
+	const init = { pointerId: nextPointerId++, pointerType, clientX, clientY };
+	dispatch("pointerdown", init, target);
+	dispatch("pointerup", init, target);
+};
+const editor = () => document.querySelector(".dsh-sketchpad-text");
+const typeText = (text) => act(() => {
+	editor().value = text;
+	editor().dispatchEvent(new window.Event("input", { bubbles: true }));
+});
+const labels = (context = rec) => context.ops.filter(([name]) => name === "fillText");
+const done = () => document.querySelector(".dsh-sketchpad-action-primary");
+clearBoard();
+reset();
+key("t");
+key("3");
+tap(200, 350);
+check("T opens a focused editor without drawing", editor() && editor() === document.activeElement && !inkOps().length);
+typeText("中文 Test");
+check("text alone enables Done", !done().disabled);
+check("IME Enter and Escape stay in the editor", !key("Enter", { isComposing: true }) && !key("Escape", { keyCode: 229 }) && !!editor());
+check("text input keeps native shortcuts", !key("z", { ctrlKey: true }) && !key("e") && !key("2"));
+key("Enter");
+const label = labels()[0];
+check("Enter paints one blue label at the click", labels().length === 1 && label[1] === "中文 Test" && label[2] === 200 && label[3] === 350 && label[4] === "#1f5fbf");
+check("Enter returns focus without exporting", document.activeElement === canvas && !editor() && !exports.length);
+key("z", { ctrlKey: true });
+check("one undo removes the label", clearButton().disabled);
+reset();
+key("z", { metaKey: true, shiftKey: true });
+check("redo repaints the label", labels()[0]?.[1] === "中文 Test");
+selectTool("删除笔画");
+tap(400, 350);
+check("delete hits the far end of the text", clearButton().disabled);
+reset();
+twoFingerTap(100, 750);
+check("undo restores deleted text", labels()[0]?.[1] === "中文 Test");
+
+/* 16. 单指、双指、取消和空白输入。 */
+selectTool("文字");
+twoFingerTap(100, 750);
+check("two fingers undo without opening an editor", clearButton().disabled && !editor());
+tap(180, 240, "touch");
+check("one finger opens an editor", !!editor());
+typeText("取消");
+key("Escape");
+check("Escape discards text without clearing redo", !editor() && !redoButton().disabled && clearButton().disabled);
+tap(180, 240);
+typeText("    ");
+act(() => editor().blur());
+check("blank text has no history entry", !editor() && !redoButton().disabled && done().disabled);
+drawPenStroke(100, 100, 300, 200);
+check("dragging with T creates neither text nor ink", !editor() && done().disabled);
+const interrupted = { pointerId: nextPointerId++, pointerType: "touch", clientX: 100, clientY: 100 };
+dispatch("pointerdown", interrupted);
+dispatch("pointercancel", interrupted);
+check("cancelled touch leaves no editor", !editor() && done().disabled);
+
+/* 17. 边缘、裁切和长文本。 */
+reset();
+tap(999, 1332);
+typeText("边界");
+act(() => editor().blur());
+const [, , x, y, , size] = labels()[0];
+check("blur commits once, inside the canvas", labels().length === 1 && x + 2 * size < canvas.width && y + size / 2 < canvas.height);
+act(() => done().click());
+const { type, crop } = exports[0];
+const [, sourceCanvas, left, top, width, height] = crop;
+check("PNG crop contains the entire line", type === "image/png" && sourceCanvas === canvas && left <= x - 26 && left + width === canvas.width && top <= y - size / 2 - 26 && top + height === canvas.height);
+clearBoard();
+reset();
+tap(800, 300);
+typeText("文字".repeat(25));
+key("Enter");
+const long = labels()[0];
+check("long text fits the board", long[2] >= 0 && long[2] + long[5] * 50 <= canvas.width);
+
+/* 18. 同一会话中浮窗与侧栏的焦点、快捷键和历史互不干扰。 */
+const Trigger = registered.get("conversation.input.left");
+const host = document.createElement("div");
+document.body.appendChild(host);
+const triggerRoot = createRoot(host);
+act(() => triggerRoot.render(React.createElement(Trigger, { sessionId: "test-session" })));
+act(() => host.querySelector("button").click());
+const dialog = () => document.querySelector(".dsh-sketchpad-float");
+const floating = dialog().querySelector(".dsh-sketchpad-canvas");
+const floatRec = recorders.get(floating);
+tap(300, 200, "mouse", floating);
+typeText("保留浮窗");
+key("Escape");
+check("Escape cancels only the floating editor", dialog() && !editor() && document.activeElement === floating);
+key("f");
+floating.getBoundingClientRect = () => ({ left: 100, top: 50, width: 800, height: 500 });
+tap(300, 200, "mouse", floating);
+typeText("浮窗");
+key("Enter", { isComposing: true });
+check("floating Enter respects composition", dialog() && editor() && !labels(floatRec).length);
+key("Enter");
+key("Enter", { repeat: true });
+check("Enter commits without closing or exporting", dialog() && !editor() && exports.length === 1);
+check("fullscreen coordinates use the new rect", labels(floatRec)[0]?.[2] === 400 && labels(floatRec)[0]?.[3] === 300);
+tap(310, 200, "mouse", floating);
+key("Escape");
+check("Escape dismisses selection before closing the window", dialog() && dialog().querySelector(".dsh-sketchpad-selection").hidden);
+key("z", { ctrlKey: true });
+check("floating undo leaves sidebar intact", dialog().querySelector(".dsh-sketchpad-action-primary").disabled && !done().disabled);
+tap(300, 200, "mouse", floating);
+typeText("直接完成");
+act(() => dialog().querySelector(".dsh-sketchpad-action-primary").click());
+check("Done commits pending text and exports only the floating canvas", !dialog() && labels(floatRec).at(-1)?.[1] === "直接完成" && exports[1]?.crop[1] === floating && !done().disabled);
+
+/* 19. 删除覆盖在文字上的笔画时，局部重绘要补回文字。 */
+selectTool("水笔");
+drawPenStroke(450, 300, 450, 800);
+act(() => done().click());
+const [, , mixedX, mixedY, mixedWidth, mixedHeight] = exports[2].crop;
+check("mixed crop includes both text and pen", mixedX === 0 && mixedWidth === canvas.width && mixedY < 300 && mixedY + mixedHeight > 800);
+selectTool("删除笔画");
+reset();
+tap(450, 300);
+check("deleting an overlapping pen stroke repaints text", labels().length === 1 && labels()[0][1] === long[1] && !done().disabled);
+selectTool("文字");
+tap(200, 100);
+typeText("切换会话");
+act(() => root.render(React.createElement(Pane, { sessionId: "another-session" })));
+check("session change drops the editor and isolates board contents", !editor() && done().disabled && undoButton().disabled);
+
+/* 20. 选框只在文字工具下出现，移动、缩放各记一步，取消恢复原件。 */
+const sheet = document.querySelector(".dsh-sketchpad-canvas");
+const sheetRec = recorders.get(sheet);
+const previewRec = document.querySelector(".dsh-sketchpad-overlay").getContext("2d");
+const selection = document.querySelector(".dsh-sketchpad-selection");
+const handle = selection.querySelector(".dsh-sketchpad-resize");
+const drag = (target, x, y, dx, dy, end = "pointerup", pointerType = "mouse") => {
+	const init = { pointerId: nextPointerId++, pointerType, clientX: x, clientY: y };
+	dispatch("pointerdown", init, target);
+	for (const step of [0.25, 0.5, 1]) {
+		dispatch("pointermove", { ...init, clientX: x + dx * step, clientY: y + dy * step }, target);
+	}
+	dispatch(end, { ...init, clientX: x + dx, clientY: y + dy }, target);
+};
+const lastLabel = () => labels(sheetRec).at(-1);
+tap(100, 200, "mouse", sheet);
+typeText("拖动文字");
+key("Enter");
+const original = lastLabel();
+check("new label has no selection frame", selection.hidden);
+tap(140, 200, "mouse", sheet);
+check("click on text selects it without editing", !selection.hidden && !editor());
+drag(selection, 140, 200, 150, 300, "pointerup", "touch");
+const moved = lastLabel();
+check("touch move previews on overlay and commits once", labels(previewRec).length === 3 && labels(sheetRec).length === 2 && moved[2] === 250 && moved[3] === 500);
+const corner = [selection.style.left, selection.style.top];
+drag(handle, 460, 525, 210, 55);
+const enlarged = lastLabel();
+check("handle scales the font from the top left", enlarged[5] > moved[5] * 1.9 && selection.style.left === corner[0] && selection.style.top === corner[1]);
+key("z", { ctrlKey: true });
+check("one undo restores the original size", selection.hidden && lastLabel()[5] === moved[5] && lastLabel()[2] === moved[2]);
+key("z", { ctrlKey: true });
+check("one undo restores the original position", lastLabel()[2] === original[2] && lastLabel()[3] === original[3]);
+key("z", { ctrlKey: true, shiftKey: true });
+drag(sheet, 300, 500, 50, 90, "pointercancel");
+check("interrupted drag preserves label and redo", selection.hidden && lastLabel()[2] === moved[2] && !redoButton().disabled);
+key("z", { ctrlKey: true, shiftKey: true });
+check("redo restores resized text", lastLabel()[5] === enlarged[5]);
+tap(290, 500, "touch", sheet);
+tap(750, 300, "touch", sheet);
+check("blank tap dismisses without creating text", selection.hidden && !editor());
+drag(sheet, 290, 500, 850, 910);
+const edge = lastLabel();
+check("direct drag clamps to board", edge[2] + 4 * edge[5] < sheet.width && edge[3] + edge[5] / 2 < sheet.height);
+act(() => done().click());
+const [, , edgeX, edgeY, edgeWidth, edgeHeight] = exports.at(-1).crop;
+check("export follows transformed label", selection.hidden && edgeX > 400 && edgeY > 1100 && edgeX + edgeWidth === sheet.width && edgeY + edgeHeight === sheet.height);
+tap(900, 1300, "mouse", sheet);
+key("e");
+check("switching tools hides the frame", selection.hidden);
+tap(900, 1300, "mouse", sheet);
+check("eraser hits resized text at its new location", done().disabled);
+act(() => { root.unmount(); triggerRoot.unmount(); });
 
 for (const result of results) {
 	console.log((result.ok ? "PASS " : "FAIL ") + result.name + (result.ok ? "" : " :: " + result.detail));
